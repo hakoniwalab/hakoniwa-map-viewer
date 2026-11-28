@@ -11,17 +11,83 @@ export const HakoniwaFrame = (() => {
     );
   }
 
-  function latlonToENU(originLat, originLon, lat, lon) {
-    const p0 = proj4Ref("EPSG:4326", "EPSG:6677", [originLon, originLat]);
-    const p1 = proj4Ref("EPSG:4326", "EPSG:6677", [lon, lat]);
-    return [p1[0] - p0[0], p1[1] - p0[1]];
+  function localTangentProjection(originLat, originLon, projection) {
+    const a = projection.semi_major_m;
+    const inverseFlattening = projection.inverse_flattening;
+    if (!Number.isFinite(a) || a <= 0 || !Number.isFinite(inverseFlattening) || inverseFlattening <= 1) {
+      throw new TypeError("Invalid local ENU ellipsoid");
+    }
+    const f = 1 / inverseFlattening;
+    const e2 = f * (2 - f);
+    const lat0 = deg2rad(originLat);
+    const lon0 = deg2rad(originLon);
+    const sinLat0 = Math.sin(lat0);
+    const cosLat0 = Math.cos(lat0);
+    const w0 = Math.sqrt(1 - e2 * sinLat0 ** 2);
+    const radius0 = a / w0;
+    const eastPerRad = radius0 * cosLat0;
+    const northPerRad = a * (1 - e2) / w0 ** 3;
+
+    function project(lat, lon) {
+      // Rotate the ECEF difference into the local frame. Envsim computes
+      // horizontal coordinates on the ellipsoid at height zero.
+      const sinLat = Math.sin(lat);
+      const radius = a / Math.sqrt(1 - e2 * sinLat ** 2);
+      const radial = radius * Math.cos(lat);
+      const dLon = lon - lon0;
+      const east = radial * Math.sin(dLon);
+      const north = -sinLat0 * (radial * Math.cos(dLon) - eastPerRad) +
+        cosLat0 * (1 - e2) * (radius * sinLat - radius0 * sinLat0);
+      return [east, north];
+    }
+
+    return {
+      forward(lat, lon) {
+        return project(deg2rad(lat), deg2rad(lon));
+      },
+      inverse(east, north) {
+        // As in Envsim, iterate on the horizontal residual; world Z carries
+        // source altitude and cannot be used as topocentric Up.
+        let lat = lat0 + north / northPerRad;
+        let lon = lon0 + east / eastPerRad;
+        for (let step = 0; step < 4; step++) {
+          const [e, n] = project(lat, lon);
+          lat += (north - n) / northPerRad;
+          lon += (east - e) / eastPerRad;
+        }
+        return [rad2deg(lat), (rad2deg(lon) + 540) % 360 - 180];
+      },
+    };
   }
 
-  function ENUToLatLon(originLat, originLon, x, y) {
-    const p0 = proj4Ref("EPSG:4326", "EPSG:6677", [originLon, originLat]);
-    const p1 = [p0[0] + x, p0[1] + y];
-    const geo = proj4Ref("EPSG:6677", "EPSG:4326", p1);
-    return [geo[1], geo[0]];
+  function createProjection(originLat, originLon, projection) {
+    if (projection?.type === "local_enu") {
+      return localTangentProjection(originLat, originLon, projection);
+    }
+    const definition = projection === undefined ? "EPSG:6677" : projection?.definition;
+    if (projection !== undefined && (projection?.type !== "proj4" || typeof definition !== "string")) {
+      throw new TypeError("Invalid horizontal projection");
+    }
+    const transform = proj4Ref("EPSG:4326", definition);
+    const p0 = transform.forward([originLon, originLat]);
+    return {
+      forward(lat, lon) {
+        const p1 = transform.forward([lon, lat]);
+        return [p1[0] - p0[0], p1[1] - p0[1]];
+      },
+      inverse(east, north) {
+        const [lon, lat] = transform.inverse([p0[0] + east, p0[1] + north]);
+        return [lat, lon];
+      },
+    };
+  }
+
+  function latlonToENU(originLat, originLon, lat, lon, projection) {
+    return createProjection(originLat, originLon, projection).forward(lat, lon);
+  }
+
+  function ENUToLatLon(originLat, originLon, east, north, projection) {
+    return createProjection(originLat, originLon, projection).inverse(east, north);
   }
 
   function deg2rad(d){ return d * Math.PI / 180; }
@@ -35,6 +101,7 @@ export const HakoniwaFrame = (() => {
   }
 
   return {
+    createProjection,
     latlonToENU,
     ENUToLatLon,
     deg2rad,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
+import subprocess
 import unittest
 
 
@@ -65,6 +67,13 @@ class MapViewerContractTest(unittest.TestCase):
         self.assertIn("function rosToEnuFrame", frame)
         self.assertIn("return [-y_ros, x_ros, z_ros]", frame)
         self.assertIn("function ENUToLatLon", frame)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the frame test")
+    def test_frame_uses_the_declared_projection_and_keeps_the_legacy_default(self) -> None:
+        result = subprocess.run(
+            ["node", str(ROOT / "tools/test_frame.mjs")], capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_large_fleet_map_presentation_is_adaptive(self) -> None:
         ui = self.read("src/client/src/ui.js")

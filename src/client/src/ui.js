@@ -105,6 +105,17 @@ const QUERY_ORIGIN_LAT = QUERY.has("originLat") ? Number(QUERY.get("originLat"))
 const QUERY_ORIGIN_LON = QUERY.has("originLon") ? Number(QUERY.get("originLon")) : NaN;
 let ORIGIN_LAT = Number.isFinite(QUERY_ORIGIN_LAT) ? QUERY_ORIGIN_LAT : 35.6625;
 let ORIGIN_LON = Number.isFinite(QUERY_ORIGIN_LON) ? QUERY_ORIGIN_LON : 139.70625;
+let horizontalProjection;
+let mapProjection;
+try {
+  horizontalProjection = QUERY.has("horizontalProjection")
+    ? JSON.parse(QUERY.get("horizontalProjection")) : undefined;
+  mapProjection = HakoniwaFrame.createProjection(ORIGIN_LAT, ORIGIN_LON, horizontalProjection);
+} catch (error) {
+  console.warn("[HakoniwaViewer] invalid horizontalProjection:", error);
+  horizontalProjection = undefined;
+  mapProjection = HakoniwaFrame.createProjection(ORIGIN_LAT, ORIGIN_LON);
+}
 // マップ初期化
 const map = L.map('map').setView([ORIGIN_LAT, ORIGIN_LON], 17);
 // The map container can be resized or shown later (splitter, phone toggles).
@@ -480,6 +491,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       ORIGIN_LAT = lat;
       ORIGIN_LON = lon;
+      mapProjection = HakoniwaFrame.createProjection(lat, lon, horizontalProjection);
 
       console.log("[HakoniwaViewer] New ORIGIN:", ORIGIN_LAT, ORIGIN_LON);
 
@@ -513,7 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateDroneProperties(drone.droneId, rosX, rosY, rosZ, rollDeg, pitchDeg, yawDeg);
 
         const [enu_x, enu_y, enu_z] = HakoniwaFrame.rosToEnuFrame(rosX, rosY, rosZ);
-        const [lat, lon] = HakoniwaFrame.ENUToLatLon(ORIGIN_LAT, ORIGIN_LON, enu_x, enu_y);
+        const [lat, lon] = mapProjection.inverse(enu_x, enu_y);
 
         updateDroneMarker(drone.droneId, lat, lon, yawDeg);
         updateDroneTrail(drone.droneId, lat, lon);
@@ -528,9 +540,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Vehicle state uses the MuJoCo world frame X=North,Y=-East,Z=Up.
         const east = -translation.y;
         const north = translation.x;
-        const [lat, lon] = HakoniwaFrame.ENUToLatLon(
-          ORIGIN_LAT, ORIGIN_LON, east, north,
-        );
+        const [lat, lon] = mapProjection.inverse(east, north);
         const yawMujoco = Math.atan2(
           2 * (rotation.w * rotation.z + rotation.x * rotation.y),
           1 - 2 * (rotation.y * rotation.y + rotation.z * rotation.z),
